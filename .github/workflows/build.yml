@@ -121,7 +121,7 @@ jobs:
                   android:allowBackup="false"
                   android:usesCleartextTraffic="false"
                   android:hardwareAccelerated="true"
-                  android:label="Google AI Mode"
+                  android:label="AI Collaboration"
                   android:theme="@android:style/Theme.Material.NoActionBar">
 
                   <activity
@@ -157,60 +157,90 @@ jobs:
           package com.example.googleaimode
 
           import android.app.Activity
-          import android.content.ActivityNotFoundException
+          import android.content.ClipData
+          import android.content.ClipboardManager
+          import android.content.Context
           import android.content.Intent
           import android.graphics.Color
           import android.net.Uri
           import android.os.Bundle
-          import android.os.Build
-          import android.provider.MediaStore
-          import android.view.View
+          import android.view.Gravity
+          import android.view.ViewGroup
           import android.view.WindowManager
           import android.webkit.CookieManager
-          import android.webkit.SafeBrowsingResponse
           import android.webkit.ValueCallback
           import android.webkit.WebChromeClient
-          import android.webkit.WebChromeClient.FileChooserParams
-          import android.webkit.WebResourceError
           import android.webkit.WebResourceRequest
           import android.webkit.WebSettings
           import android.webkit.WebView
           import android.webkit.WebViewClient
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.FrameLayout
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
           import android.widget.Toast
-          import androidx.core.content.FileProvider
           import androidx.core.view.WindowCompat
-          import java.io.File
-          import java.text.SimpleDateFormat
-          import java.util.Date
-          import java.util.Locale
 
           class MainActivity : Activity() {
-              private lateinit var webView: WebView
+              private lateinit var root: LinearLayout
+              private lateinit var content: FrameLayout
+              private lateinit var aiMode: WebView
+              private lateinit var gemini: WebView
+              private var active = "collab"
               private var fileCallback: ValueCallback<Array<Uri>>? = null
-              private var pendingCameraUri: Uri? = null
+              private val prefs by lazy { getSharedPreferences("ai_workspace", Context.MODE_PRIVATE) }
 
               companion object {
-                  private const val FILE_CHOOSER_REQUEST = 4102
-                  private const val AI_MODE_URL = "https://www.google.com/search?udm=50"
+                  private const val AI = "ai_mode"
+                  private const val GEMINI = "gemini"
+                  private const val AI_URL = "https://www.google.com/search?udm=50"
+                  private const val GEMINI_URL = "https://gemini.google.com/app"
+                  private const val FILE_REQUEST = 4102
+                  private val BG = Color.rgb(32, 33, 36)
+                  private val PANEL = Color.rgb(48, 49, 52)
+                  private val FG = Color.WHITE
+                  private val MUTED = Color.rgb(189, 193, 198)
               }
 
-              @Suppress("DEPRECATION")
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   WindowCompat.setDecorFitsSystemWindows(window, true)
-                  window.statusBarColor = Color.rgb(32, 33, 36)
-                  window.navigationBarColor = Color.rgb(32, 33, 36)
-                  window.decorView.systemUiVisibility = 0
+                  window.statusBarColor = BG
+                  window.navigationBarColor = BG
                   window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-
-                  webView = WebView(this)
-                  webView.setBackgroundColor(Color.rgb(32, 33, 36))
-                  setContentView(webView)
-
                   CookieManager.getInstance().setAcceptCookie(true)
-                  CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
-                  webView.settings.apply {
+                  root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
+                  setContentView(root)
+                  val header = TextView(this).apply {
+                      text = "AI Collaboration"
+                      textSize = 20f
+                      setTextColor(FG)
+                      setPadding(dp(16), dp(16), dp(16), dp(12))
+                  }
+                  root.addView(header)
+                  content = FrameLayout(this)
+                  root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+
+                  aiMode = createWebView(AI)
+                  gemini = createWebView(GEMINI)
+                  aiMode.loadUrl(prefs.getString("url_$AI", AI_URL) ?: AI_URL)
+                  gemini.loadUrl(prefs.getString("url_$GEMINI", GEMINI_URL) ?: GEMINI_URL)
+                  showCollaboration()
+
+                  val nav = LinearLayout(this).apply { setPadding(dp(6), dp(6), dp(6), dp(6)); setBackgroundColor(PANEL) }
+                  nav.addView(navButton("Collaboration") { showCollaboration() }, LinearLayout.LayoutParams(0, dp(48), 1f))
+                  nav.addView(navButton("Google AI Mode") { showProvider(AI) }, LinearLayout.LayoutParams(0, dp(48), 1f))
+                  nav.addView(navButton("Gemini") { showProvider(GEMINI) }, LinearLayout.LayoutParams(0, dp(48), 1f))
+                  root.addView(nav)
+              }
+
+              private fun createWebView(provider: String): WebView = WebView(this).apply {
+                  setBackgroundColor(BG)
+                  CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                  settings.apply {
                       javaScriptEnabled = true
                       domStorageEnabled = true
                       databaseEnabled = true
@@ -220,256 +250,150 @@ jobs:
                       allowFileAccess = false
                       allowContentAccess = true
                       mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                          safeBrowsingEnabled = true
-                      }
-                      mediaPlaybackRequiresUserGesture = true
-                      // Keep the CSS viewport aligned with the physical app content area.
                       useWideViewPort = true
                       loadWithOverviewMode = false
                       setSupportZoom(false)
                       builtInZoomControls = false
                       displayZoomControls = false
                   }
-
-                  webView.webViewClient = object : WebViewClient() {
+                  webViewClient = object : WebViewClient() {
                       override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                          val uri = request?.url ?: return false
-                          val scheme = uri.scheme?.lowercase(Locale.ROOT)
-                          return when (scheme) {
-                              "http", "https", "about", "data", "blob" -> false
-                              else -> {
-                                  try {
-                                      startActivity(Intent(Intent.ACTION_VIEW, uri))
-                                  } catch (_: ActivityNotFoundException) {
-                                      Toast.makeText(this@MainActivity, "No app can open this link", Toast.LENGTH_SHORT).show()
-                                  }
-                                  true
-                              }
-                          }
+                          val scheme = request?.url?.scheme
+                          return scheme != "https" && scheme != "http"
                       }
-
                       override fun onPageFinished(view: WebView?, url: String?) {
-                          super.onPageFinished(view, url)
-                          hideNonAiSearchTabs()
+                          if (!url.isNullOrBlank()) prefs.edit().putString("url_$provider", url).apply()
                       }
-
-                      override fun onReceivedError(
-                          view: WebView?, request: WebResourceRequest?, error: WebResourceError?
-                      ) {
-                          super.onReceivedError(view, request, error)
-                          if (request?.isForMainFrame == true) {
-                              Toast.makeText(this@MainActivity, "Page could not be loaded. Check your connection.", Toast.LENGTH_LONG).show()
+                  }
+                  webChromeClient = object : WebChromeClient() {
+                      override fun onShowFileChooser(view: WebView?, callback: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean {
+                          fileCallback?.onReceiveValue(null)
+                          fileCallback = callback
+                          val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                              addCategory(Intent.CATEGORY_OPENABLE)
+                              type = "*/*"
+                              putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params?.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE)
+                          }
+                          return try {
+                              startActivityForResult(Intent.createChooser(pick, "เลือกไฟล์"), FILE_REQUEST)
+                              true
+                          } catch (_: Exception) {
+                              fileCallback?.onReceiveValue(null)
+                              fileCallback = null
+                              false
                           }
                       }
                   }
-
-                  webView.webChromeClient = object : WebChromeClient() {
-                      override fun onShowFileChooser(
-                          webView: WebView?,
-                          filePathCallback: ValueCallback<Array<Uri>>?,
-                          fileChooserParams: FileChooserParams?
-                      ): Boolean {
-                          this@MainActivity.fileCallback?.onReceiveValue(null)
-                          this@MainActivity.fileCallback = filePathCallback
-                          launchFilePicker(fileChooserParams)
-                          return true
-                      }
-                  }
-
-                  if (savedInstanceState == null) {
-                      webView.loadUrl(AI_MODE_URL)
-                  } else {
-                      webView.restoreState(savedInstanceState)
-                  }
               }
 
-              private fun hideNonAiSearchTabs() {
-                  // Best-effort page adaptation. Google can change its DOM at any time;
-                  // the attachment-sheet adjustment is deliberately limited to the
-                  // sheet that contains the four upload actions and AI tools/models.
-                  val script = """
-                      (function() {
-                        if (window.__aiModeAppPatchInstalled) return;
-                        window.__aiModeAppPatchInstalled = true;
-
-                        const unwanted = new Set(['all','images','videos','news','maps','shopping','เว็บ','รูปภาพ','วิดีโอ','ข่าว','แผนที่','ช็อปปิ้ง']);
-                        const normalize = (s) => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
-
-                        function cleanTabs() {
-                          document.querySelectorAll('[role=tab], a').forEach(function(el) {
-                            const label = normalize(el.innerText || el.getAttribute('aria-label'));
-                            if (unwanted.has(label)) el.style.setProperty('display', 'none', 'important');
-                          });
-                        }
-
-                        function expandAttachmentSheet() {
-                          const bodyText = normalize(document.body ? document.body.innerText : '');
-                          // Avoid touching arbitrary dialogs; only run while Google's
-                          // attachment/tool/model chooser is actually present.
-                          const required = ['gallery', 'camera', 'files', 'drive', 'create images', 'models'];
-                          if (!required.every((word) => bodyText.includes(word))) return;
-
-                          const candidates = Array.from(document.querySelectorAll('body *')).filter(function(el) {
-                            if (!el || !el.getBoundingClientRect) return false;
-                            const r = el.getBoundingClientRect();
-                            if (r.width < window.innerWidth * 0.55 || r.height < 180) return false;
-                            const t = normalize(el.innerText);
-                            return required.every((word) => t.includes(word));
-                          });
-
-                          // Prefer the smallest ancestor that contains all menu labels;
-                          // this reduces the chance of changing the whole page container.
-                          candidates.sort((a, b) => {
-                            const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
-                            return (ra.width * ra.height) - (rb.width * rb.height);
-                          });
-                          const sheet = candidates[0];
-                          if (!sheet) return;
-
-                          let target = sheet;
-                          for (let i = 0; i < 5 && target.parentElement; i++) {
-                            const cs = getComputedStyle(target);
-                            const r = target.getBoundingClientRect();
-                            if (cs.position === 'fixed' || cs.position === 'absolute' || r.bottom >= window.innerHeight - 8) break;
-                            target = target.parentElement;
-                          }
-
-                          target.style.setProperty('max-height', 'calc(100dvh - env(safe-area-inset-top, 0px) - 8px)', 'important');
-                          target.style.setProperty('max-height', 'calc(100vh - 8px)', 'important');
-                          target.style.setProperty('height', 'auto', 'important');
-                          target.style.setProperty('overflow-y', 'auto', 'important');
-                          target.style.setProperty('overscroll-behavior', 'contain', 'important');
-                          target.style.setProperty('box-sizing', 'border-box', 'important');
-                        }
-
-                        function apply() {
-                          cleanTabs();
-                          expandAttachmentSheet();
-                        }
-
-                        apply();
-                        if (!window.__aiModeAppObserver) {
-                          window.__aiModeAppObserver = new MutationObserver(function() {
-                            if (window.__aiModeAppPatchQueued) return;
-                            window.__aiModeAppPatchQueued = true;
-                            requestAnimationFrame(function() {
-                              window.__aiModeAppPatchQueued = false;
-                              apply();
-                            });
-                          });
-                          window.__aiModeAppObserver.observe(document.documentElement, {childList:true, subtree:true, characterData:true});
-                        }
-                        window.addEventListener('resize', apply, {passive:true});
-                        if (window.visualViewport) window.visualViewport.addEventListener('resize', apply, {passive:true});
-                      })();
-                  """.trimIndent()
-                  webView.evaluateJavascript(script, null)
+              private fun showCollaboration() {
+                  active = "collab"
+                  content.removeAllViews()
+                  val scroll = ScrollView(this)
+                  val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(20)) }
+                  scroll.addView(panel)
+                  panel.addView(TextView(this).apply {
+                      text = "Workspace / Shared Context"
+                      textSize = 19f
+                      setTextColor(FG)
+                  })
+                  panel.addView(TextView(this).apply {
+                      text = "บริบทที่บันทึกไว้จะนำมาต่อท้ายคำสั่งทุกครั้งที่ส่งงานไปยัง AI"
+                      textSize = 13f
+                      setTextColor(MUTED)
+                      setPadding(0, dp(6), 0, dp(12))
+                  })
+                  val contextBox = EditText(this).apply {
+                      hint = "Shared Context: เป้าหมาย เงื่อนไข และข้อมูลของโปรเจกต์"
+                      setTextColor(FG); setHintTextColor(MUTED); setBackgroundColor(PANEL)
+                      setPadding(dp(12), dp(10), dp(12), dp(10)); minLines = 3; gravity = Gravity.TOP
+                      setText(prefs.getString("shared_context", ""))
+                  }
+                  panel.addView(contextBox, LinearLayout.LayoutParams(-1, dp(112)))
+                  panel.addView(button("บันทึก Shared Context") {
+                      prefs.edit().putString("shared_context", contextBox.text.toString()).apply()
+                      Toast.makeText(this, "บันทึกแล้ว", Toast.LENGTH_SHORT).show()
+                  })
+                  panel.addView(TextView(this).apply {
+                      text = "คำสั่งสำหรับ AI"
+                      textSize = 16f; setTextColor(FG); setPadding(0, dp(18), 0, dp(8))
+                  })
+                  val taskBox = EditText(this).apply {
+                      hint = "พิมพ์คำสั่งที่ต้องการส่ง..."
+                      setTextColor(FG); setHintTextColor(MUTED); setBackgroundColor(PANEL)
+                      setPadding(dp(12), dp(10), dp(12), dp(10)); minLines = 3; gravity = Gravity.TOP
+                  }
+                  panel.addView(taskBox, LinearLayout.LayoutParams(-1, dp(112)))
+                  panel.addView(button("คัดลอกและเปิด Google AI Mode") { handoff(AI, contextBox.text.toString(), taskBox.text.toString()) })
+                  panel.addView(button("คัดลอกและเปิด Gemini") { handoff(GEMINI, contextBox.text.toString(), taskBox.text.toString()) })
+                  panel.addView(TextView(this).apply {
+                      text = "วิธีส่งต่อในรุ่นแรก: แอปจะบันทึก URL ห้องล่าสุดของแต่ละบริการ คัดลอก Context + คำสั่ง แล้วเปิดบริการปลายทางให้คุณวางข้อความเองในห้องที่ต้องการ การส่งอัตโนมัติระหว่างเว็บไซต์ยังไม่เปิดใช้จนกว่าจะทดสอบความเข้ากันได้"
+                      textSize = 13f; setTextColor(MUTED); setPadding(0, dp(14), 0, 0)
+                  })
+                  content.addView(scroll)
               }
 
-              private fun launchFilePicker(params: FileChooserParams?) {
-                  // FileChooserParams is nested in WebChromeClient. Read the Java
-                  // getters explicitly to avoid Kotlin property/type inference issues.
-                  val rawAcceptTypes: Array<String> = params?.getAcceptTypes() ?: emptyArray()
-                  val acceptList = ArrayList<String>()
-                  for (rawType in rawAcceptTypes) {
-                      for (part in rawType.split(',')) {
-                          val mime = part.trim()
-                          if (mime.isNotEmpty()) acceptList.add(mime)
-                      }
+              private fun handoff(provider: String, shared: String, task: String) {
+                  if (task.isBlank()) {
+                      Toast.makeText(this, "กรุณาพิมพ์คำสั่งก่อน", Toast.LENGTH_SHORT).show()
+                      return
                   }
-                  val accepts: Array<String> = acceptList.toTypedArray()
-                  val allowMultiple = params?.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE
-
-                  val openDocument = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                      addCategory(Intent.CATEGORY_OPENABLE)
-                      type = "*/*"
-                      putExtra(
-                          Intent.EXTRA_MIME_TYPES,
-                          if (accepts.isNotEmpty()) accepts else arrayOf("image/*", "application/pdf", "text/*")
-                      )
-                      putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+                  prefs.edit().putString("shared_context", shared).apply()
+                  val payload = buildString {
+                      if (shared.isNotBlank()) append("บริบทของโปรเจกต์:\n$shared\n\n")
+                      append("งานที่ต้องทำ:\n$task")
                   }
-
-                  val initialIntents = ArrayList<Intent>()
-                  val cameraIntent = createCameraIntent()
-                  if (cameraIntent != null) initialIntents.add(cameraIntent)
-
-                  val chooser = Intent.createChooser(openDocument, "Choose image or file").apply {
-                      putExtra(Intent.EXTRA_INITIAL_INTENTS, initialIntents.toTypedArray())
-                  }
-
-                  try {
-                      @Suppress("DEPRECATION")
-                      startActivityForResult(chooser, FILE_CHOOSER_REQUEST)
-                  } catch (_: ActivityNotFoundException) {
-                      fileCallback?.onReceiveValue(null)
-                      fileCallback = null
-                      Toast.makeText(this, "No file picker is available on this device", Toast.LENGTH_LONG).show()
-                  }
+                  val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                  clipboard.setPrimaryClip(ClipData.newPlainText("AI Collaboration", payload))
+                  showProvider(provider)
+                  Toast.makeText(this, "คัดลอกคำสั่งแล้ว วางในห้องแชทที่ต้องการได้เลย", Toast.LENGTH_LONG).show()
               }
 
-              private fun createCameraIntent(): Intent? {
-                  val camera = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-                  if (camera.resolveActivity(packageManager) == null) return null
-                  return try {
-                      val directory = File(cacheDir, "camera").apply { mkdirs() }
-                      val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                      val image = File.createTempFile("AI_MODE_$stamp", ".jpg", directory)
-                      val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", image)
-                      pendingCameraUri = uri
-                      camera.putExtra(MediaStore.EXTRA_OUTPUT, uri)
-                      camera.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                      camera
-                  } catch (_: Exception) {
-                      null
-                  }
+              private fun showProvider(provider: String) {
+                  active = provider
+                  content.removeAllViews()
+                  val target = if (provider == AI) aiMode else gemini
+                  (target.parent as? ViewGroup)?.removeView(target)
+                  content.addView(target, FrameLayout.LayoutParams(-1, -1))
               }
 
-              @Deprecated("Deprecated by Android; retained for broad device compatibility")
+              private fun button(label: String, action: () -> Unit) = Button(this).apply {
+                  text = label; isAllCaps = false; setTextColor(FG); setBackgroundColor(PANEL)
+                  setOnClickListener { action() }
+                  layoutParams = LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) }
+              }
+
+              private fun navButton(label: String, action: () -> Unit) = Button(this).apply {
+                  text = label; isAllCaps = false; textSize = 11f; setTextColor(FG); setBackgroundColor(BG)
+                  setOnClickListener { action() }
+              }
+
+              private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
               override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
                   super.onActivityResult(requestCode, resultCode, data)
-                  if (requestCode != FILE_CHOOSER_REQUEST) return
-
-                  val result = when {
+                  if (requestCode != FILE_REQUEST) return
+                  val uris = when {
                       resultCode != RESULT_OK -> null
-                      data?.clipData != null -> {
-                          val clip = data.clipData!!
-                          Array(clip.itemCount) { index -> clip.getItemAt(index).uri }
-                      }
+                      data?.clipData != null -> Array(data.clipData!!.itemCount) { data.clipData!!.getItemAt(it).uri }
                       data?.data != null -> arrayOf(data.data!!)
-                      pendingCameraUri != null -> arrayOf(pendingCameraUri!!)
                       else -> null
                   }
-
-                  fileCallback?.onReceiveValue(result)
+                  fileCallback?.onReceiveValue(uris)
                   fileCallback = null
-                  pendingCameraUri = null
               }
 
-              override fun onSaveInstanceState(outState: Bundle) {
-                  webView.saveState(outState)
-                  super.onSaveInstanceState(outState)
-              }
-
-              @Deprecated("Deprecated by Android")
               override fun onBackPressed() {
-                  if (::webView.isInitialized && webView.canGoBack()) {
-                      webView.goBack()
-                  } else {
-                      super.onBackPressed()
-                  }
+                  val current = if (active == AI) aiMode else gemini
+                  if (active != "collab" && current.canGoBack()) current.goBack()
+                  else if (active != "collab") showCollaboration()
+                  else super.onBackPressed()
               }
 
               override fun onDestroy() {
                   fileCallback?.onReceiveValue(null)
-                  fileCallback = null
-                  if (::webView.isInitialized) {
-                      webView.stopLoading()
-                      webView.webChromeClient = null
-                      webView.webViewClient = WebViewClient()
-                      webView.destroy()
-                  }
+                  if (::aiMode.isInitialized) aiMode.destroy()
+                  if (::gemini.isInitialized) gemini.destroy()
                   super.onDestroy()
               }
           }
