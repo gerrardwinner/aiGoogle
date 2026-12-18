@@ -224,6 +224,12 @@ jobs:
                           safeBrowsingEnabled = true
                       }
                       mediaPlaybackRequiresUserGesture = true
+                      // Keep the CSS viewport aligned with the physical app content area.
+                      useWideViewPort = true
+                      loadWithOverviewMode = false
+                      setSupportZoom(false)
+                      builtInZoomControls = false
+                      displayZoomControls = false
                   }
 
                   webView.webViewClient = object : WebViewClient() {
@@ -279,21 +285,83 @@ jobs:
               }
 
               private fun hideNonAiSearchTabs() {
-                  // Best-effort visual cleanup only. Google can change its page markup at any time.
+                  // Best-effort page adaptation. Google can change its DOM at any time;
+                  // the attachment-sheet adjustment is deliberately limited to the
+                  // sheet that contains the four upload actions and AI tools/models.
                   val script = """
                       (function() {
+                        if (window.__aiModeAppPatchInstalled) return;
+                        window.__aiModeAppPatchInstalled = true;
+
                         const unwanted = new Set(['all','images','videos','news','maps','shopping','เว็บ','รูปภาพ','วิดีโอ','ข่าว','แผนที่','ช็อปปิ้ง']);
-                        function clean() {
+                        const normalize = (s) => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+                        function cleanTabs() {
                           document.querySelectorAll('[role=tab], a').forEach(function(el) {
-                            const label = (el.innerText || el.getAttribute('aria-label') || '').trim().toLowerCase();
+                            const label = normalize(el.innerText || el.getAttribute('aria-label'));
                             if (unwanted.has(label)) el.style.setProperty('display', 'none', 'important');
                           });
                         }
-                        clean();
-                        if (!window.__aiModeTabObserver) {
-                          window.__aiModeTabObserver = new MutationObserver(clean);
-                          window.__aiModeTabObserver.observe(document.documentElement, {childList:true, subtree:true});
+
+                        function expandAttachmentSheet() {
+                          const bodyText = normalize(document.body ? document.body.innerText : '');
+                          // Avoid touching arbitrary dialogs; only run while Google's
+                          // attachment/tool/model chooser is actually present.
+                          const required = ['gallery', 'camera', 'files', 'drive', 'create images', 'models'];
+                          if (!required.every((word) => bodyText.includes(word))) return;
+
+                          const candidates = Array.from(document.querySelectorAll('body *')).filter(function(el) {
+                            if (!el || !el.getBoundingClientRect) return false;
+                            const r = el.getBoundingClientRect();
+                            if (r.width < window.innerWidth * 0.55 || r.height < 180) return false;
+                            const t = normalize(el.innerText);
+                            return required.every((word) => t.includes(word));
+                          });
+
+                          // Prefer the smallest ancestor that contains all menu labels;
+                          // this reduces the chance of changing the whole page container.
+                          candidates.sort((a, b) => {
+                            const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+                            return (ra.width * ra.height) - (rb.width * rb.height);
+                          });
+                          const sheet = candidates[0];
+                          if (!sheet) return;
+
+                          let target = sheet;
+                          for (let i = 0; i < 5 && target.parentElement; i++) {
+                            const cs = getComputedStyle(target);
+                            const r = target.getBoundingClientRect();
+                            if (cs.position === 'fixed' || cs.position === 'absolute' || r.bottom >= window.innerHeight - 8) break;
+                            target = target.parentElement;
+                          }
+
+                          target.style.setProperty('max-height', 'calc(100dvh - env(safe-area-inset-top, 0px) - 8px)', 'important');
+                          target.style.setProperty('max-height', 'calc(100vh - 8px)', 'important');
+                          target.style.setProperty('height', 'auto', 'important');
+                          target.style.setProperty('overflow-y', 'auto', 'important');
+                          target.style.setProperty('overscroll-behavior', 'contain', 'important');
+                          target.style.setProperty('box-sizing', 'border-box', 'important');
                         }
+
+                        function apply() {
+                          cleanTabs();
+                          expandAttachmentSheet();
+                        }
+
+                        apply();
+                        if (!window.__aiModeAppObserver) {
+                          window.__aiModeAppObserver = new MutationObserver(function() {
+                            if (window.__aiModeAppPatchQueued) return;
+                            window.__aiModeAppPatchQueued = true;
+                            requestAnimationFrame(function() {
+                              window.__aiModeAppPatchQueued = false;
+                              apply();
+                            });
+                          });
+                          window.__aiModeAppObserver.observe(document.documentElement, {childList:true, subtree:true, characterData:true});
+                        }
+                        window.addEventListener('resize', apply, {passive:true});
+                        if (window.visualViewport) window.visualViewport.addEventListener('resize', apply, {passive:true});
                       })();
                   """.trimIndent()
                   webView.evaluateJavascript(script, null)
