@@ -182,6 +182,8 @@ jobs:
           import android.widget.TextView
           import android.widget.Toast
           import androidx.core.view.WindowCompat
+          import androidx.core.view.ViewCompat
+          import androidx.core.view.WindowInsetsCompat
 
           class MainActivity : Activity() {
               private lateinit var root: LinearLayout
@@ -206,7 +208,8 @@ jobs:
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-                  WindowCompat.setDecorFitsSystemWindows(window, true)
+                  // Draw edge-to-edge, then keep app controls inside system-bar safe areas.
+                  WindowCompat.setDecorFitsSystemWindows(window, false)
                   window.statusBarColor = BG
                   window.navigationBarColor = BG
                   window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
@@ -214,6 +217,14 @@ jobs:
 
                   root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
                   setContentView(root)
+                  // Prevent the title from overlapping the status bar and the bottom tabs
+                  // from sitting behind Android gesture/navigation controls (Android 15+).
+                  ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+                      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+                      view.setPadding(0, bars.top, 0, bars.bottom)
+                      insets
+                  }
+                  ViewCompat.requestApplyInsets(root)
                   val header = TextView(this).apply {
                       text = "AI Collaboration"
                       textSize = 20f
