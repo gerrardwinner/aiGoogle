@@ -170,6 +170,7 @@ jobs:
           import android.webkit.SafeBrowsingResponse
           import android.webkit.ValueCallback
           import android.webkit.WebChromeClient
+          import android.webkit.WebChromeClient.FileChooserParams
           import android.webkit.WebResourceError
           import android.webkit.WebResourceRequest
           import android.webkit.WebSettings
@@ -299,18 +300,27 @@ jobs:
               }
 
               private fun launchFilePicker(params: FileChooserParams?) {
-                  val accepts = params?.acceptTypes
-                      ?.flatMap { it.split(",") }
-                      ?.map { it.trim() }
-                      ?.filter { it.isNotEmpty() }
-                      ?.toTypedArray()
-                      ?: emptyArray()
+                  // FileChooserParams is nested in WebChromeClient. Read the Java
+                  // getters explicitly to avoid Kotlin property/type inference issues.
+                  val rawAcceptTypes: Array<String> = params?.getAcceptTypes() ?: emptyArray()
+                  val acceptList = ArrayList<String>()
+                  for (rawType in rawAcceptTypes) {
+                      for (part in rawType.split(',')) {
+                          val mime = part.trim()
+                          if (mime.isNotEmpty()) acceptList.add(mime)
+                      }
+                  }
+                  val accepts: Array<String> = acceptList.toTypedArray()
+                  val allowMultiple = params?.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE
 
                   val openDocument = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                       addCategory(Intent.CATEGORY_OPENABLE)
-                      type = if (accepts.size == 1 && !accepts[0].contains("/")) "*/*" else "*/*"
-                      putExtra(Intent.EXTRA_MIME_TYPES, if (accepts.isNotEmpty()) accepts else arrayOf("image/*", "application/pdf", "text/*"))
-                      putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                      type = "*/*"
+                      putExtra(
+                          Intent.EXTRA_MIME_TYPES,
+                          if (accepts.isNotEmpty()) accepts else arrayOf("image/*", "application/pdf", "text/*")
+                      )
+                      putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
                   }
 
                   val initialIntents = ArrayList<Intent>()
